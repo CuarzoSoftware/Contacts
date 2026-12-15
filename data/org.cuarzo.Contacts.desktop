@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Contacts
+GenericName=Contacts
+Comment=The people you know: phones, addresses, emails and birthdays
+Exec=cz-contacts %F
+Icon=contacts
+Categories=Office;ContactManagement;Utility;
+MimeType=text/vcard;text/x-vcard;text/directory;
+StartupWMClass=org.cuarzo.Contacts
+Keywords=Contacts;People;Address Book;Phone;Email;vCard;

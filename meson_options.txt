@@ -1,0 +1,4 @@
+option('app',
+       type : 'boolean',
+       value : true,
+       description : 'Build the app (cz-contacts), not only its sync task (cz-contacts-sync, for cz-taskd)')
