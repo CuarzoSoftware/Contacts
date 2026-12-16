@@ -7,41 +7,13 @@
 using namespace CZ;
 using namespace CT;
 
-static constexpr UInt32 PeriodMs { 5 * 60 * 1000 };
-static constexpr UInt32 RetryMs { 60 * 1000 }; // With changes to send
-
-struct Syncer::Result
-{
-    bool ok { false };
-    bool unauthorized { false };
-    std::string error;
-    std::vector<std::string> log; // Things to tell
-
-    /// @p r isn't what was expected. Returns false.
-    bool fail(const SVDAV::Response &r, const std::string &where = "") noexcept
-    {
-        unauthorized = r.status == 401;
-        error = (where.empty() ? "" : where + ": ") + (r.error.empty() ? "The server answered " + std::to_string(r.status) : r.error);
-        return false;
-    }
-};
+using Result = SVAccountSync::Result;
 
 /* ---------------------------------------- In the worker ---------------------------------------- */
 
 static bool Contains(const std::vector<std::string> &list, const std::string &value) noexcept
 {
     return std::find(list.begin(), list.end(), value) != list.end();
-}
-
-/// Something that may work later (else the server refused it for good).
-static bool Temporary(const SVDAV::Response &r) noexcept
-{
-    return r.status == 0 || r.status == 401 || r.status == 407 || r.status == 408 || r.status == 429 || r.status >= 500;
-}
-
-static bool Done(const SVDAV::Response &r) noexcept
-{
-    return r.status >= 200 && r.status < 300;
 }
 
 /// Has the address book @p url read again.
@@ -64,7 +36,7 @@ static std::string NameIn(const std::string &vcard) noexcept
 }
 
 /// Sends the changes made here. False: the server can't be used now.
-static bool Send(const std::string &account, SVCardDAV &dav, RemoteCache &cache, Syncer::Result &result) noexcept
+static bool Send(const std::string &account, SVCardDAV &dav, RemoteCache &cache, Result &result) noexcept
 {
     for (const RemoteChange &change : ReadOutbox(account))
     {
@@ -87,9 +59,9 @@ static bool Send(const std::string &account, SVCardDAV &dav, RemoteCache &cache,
             const auto r { change.remove ? dav.deleteCard(change.href, it->second.etag)
                                          : dav.putCard(change.href, change.vcard, exists ? it->second.etag : "") };
 
-            if (change.remove && (Done(r) || r.status == 404 || r.status == 410))
+            if (change.remove && (r.ok() || r.gone()))
                 cache.resources.erase(it);
-            else if (Done(r))
+            else if (r.ok())
             {
                 RemoteCache::Item &item { cache.resources[change.href] };
 
@@ -118,7 +90,7 @@ static bool Send(const std::string &account, SVCardDAV &dav, RemoteCache &cache,
                         Forget(cache, change.book);
                 }
             }
-            else if (Temporary(r))
+            else if (r.temporary())
                 return result.fail(r);
             else if (r.status == 412)
                 dropped = "it changed in the server too";
@@ -145,10 +117,7 @@ static bool Send(const std::string &account, SVCardDAV &dav, RemoteCache &cache,
 
         // Kept in the cache first: in between, what Contacts shows is the same
         if (!cache.save(account))
-        {
-            result.error = "Can't write the contacts' files";
-            return false;
-        }
+            return result.fail("Can't write the contacts' files");
 
         EditOutbox(account, [&change](std::vector<RemoteChange> &changes){
             // Changed again meanwhile: that one has another id
@@ -160,7 +129,7 @@ static bool Send(const std::string &account, SVCardDAV &dav, RemoteCache &cache,
 }
 
 /// Reads what changed in the server.
-static bool Receive(const std::string &account, SVCardDAV &dav, RemoteCache &cache, Syncer::Result &result) noexcept
+static bool Receive(const std::string &account, SVCardDAV &dav, RemoteCache &cache, Result &result) noexcept
 {
     SVDAV::Response failed;
     const std::vector<SVCardDAVAddressBook> books { dav.addressBooks(cache.home, failed) };
@@ -168,7 +137,7 @@ static bool Receive(const std::string &account, SVCardDAV &dav, RemoteCache &cac
     if (failed.status || !failed.error.empty())
     {
         // Moved: found again the next time
-        if (failed.status == 404 || failed.status == 410)
+        if (failed.gone())
         {
             cache.home.clear();
             cache.save(account);
@@ -202,10 +171,7 @@ static bool Receive(const std::string &account, SVCardDAV &dav, RemoteCache &cac
     const bool gone { std::erase_if(cache.resources, [&cache](const auto &r){ return !cache.book(r.second.book); }) > 0 };
 
     if ((!same || gone) && !cache.save(account))
-    {
-        result.error = "Can't write the contacts' files";
-        return false;
-    }
+        return result.fail("Can't write the contacts' files");
 
     // Their cards, of the ones where something changed
     for (size_t i = 0; i < cache.books.size(); i++)
@@ -248,10 +214,7 @@ static bool Receive(const std::string &account, SVCardDAV &dav, RemoteCache &cac
             entry.ctag = tags[i];
 
         if ((removed || read || !tags[i].empty()) && !cache.save(account))
-        {
-            result.error = "Can't write the contacts' files";
-            return false;
-        }
+            return result.fail("Can't write the contacts' files");
 
         if (removed || read)
             result.log.push_back(entry.name + ": " + std::to_string(read) + " cards read, " + std::to_string(removed) + " removed");
@@ -264,7 +227,7 @@ static bool Receive(const std::string &account, SVCardDAV &dav, RemoteCache &cac
 }
 
 /// Reads the photos of cards that only tell where they are.
-static void ReceivePhotos(const std::string &account, SVCardDAV &dav, const RemoteCache &cache, const std::atomic<bool> &quit, Syncer::Result &result) noexcept
+static void ReceivePhotos(const std::string &account, SVCardDAV &dav, const RemoteCache &cache, const std::atomic<bool> &quit, Result &result) noexcept
 {
     std::error_code ec;
     std::set<std::string> kept;
@@ -280,9 +243,9 @@ static void ReceivePhotos(const std::string &account, SVCardDAV &dav, const Remo
 
         const auto r { dav.photo(url, cache.home) };
 
-        if (Done(r) && !r.body.empty() && WriteFile(path, r.body))
+        if (r.ok() && !r.body.empty() && WriteFile(path, r.body))
             read++;
-        else if (r.status == 404 || r.status == 410)
+        else if (r.gone())
             WriteFile(path, ""); // Not asked for again
     }
 
@@ -301,188 +264,84 @@ static void ReceivePhotos(const std::string &account, SVCardDAV &dav, const Remo
     }
 }
 
+/// Syncs @p account (in a worker thread).
+static void Sync(const SVAccount &account, const std::string &password, const std::atomic<bool> &cancel, Result &result) noexcept
+{
+    const std::string &id { account.id };
+    SVCardDAV dav { account.username, password };
+    dav.setCancelFlag(&cancel);
+
+    RemoteCache cache;
+    cache.load(id);
+    SetSyncing(id, true);
+
+    // Where they are (accounts added before contacts were don't tell)
+    if (cache.home.empty())
+        cache.home = account.addressBookHome;
+
+    if (cache.home.empty())
+    {
+        SVDAV::Response failed;
+        cache.home = dav.findHome(account.server, account.principal, failed);
+
+        if (cache.home.empty() && !cancel)
+        {
+            if (failed.status || !failed.error.empty())
+                result.fail(failed);
+            else
+            {
+                result.error = "Its server has no contacts";
+
+                // Told once: it's remembered by there being a file
+                if (std::error_code ec; !std::filesystem::exists(AccountsDir() / (id + ".conf"), ec))
+                    SetProblem(id, "Its server doesn’t have contacts. You can turn Contacts off for it in System Settings › Internet Accounts.");
+
+                cache.save(id);
+            }
+        }
+        else
+            cache.save(id);
+    }
+
+    if (!cache.home.empty())
+    {
+        result.ok = Send(id, dav, cache, result) && Receive(id, dav, cache, result);
+
+        if (result.ok)
+            ReceivePhotos(id, dav, cache, cancel, result);
+    }
+
+    SetSyncing(id, false);
+}
+
 /* -------------------------------------- In the main thread -------------------------------------- */
 
-Syncer::Syncer(TDTask &task) noexcept : m_task(task), m_worker(std::make_unique<CZBusWorker>(CZBusWorker::User))
+static SVAccountSync::Client Client(TDTask &task) noexcept
 {
+    // Before anything looks for them
     std::error_code ec;
     std::filesystem::create_directories(AccountsDir(), ec);
 
-    // Left by one that crashed
-    for (const SVAccount &account : m_accounts->accounts())
-        SetSyncing(account.id, false);
-
-    m_monitor = std::make_unique<TDFileMonitor>(AccountsDir(), [this](TDFileMonitor*){ filesChanged(); });
-    m_timer.setCallback([this](CZTimer*){ sync(false); });
-
-    m_accounts->onChanged.subscribe(this, [this]{
-        m_passwords.clear();
-        sync(true);
-    });
-
-    sync(true);
+    return {
+        .appId = Syncer::AppId,
+        .content = "Contacts",
+        .service = SVAccount::Contacts,
+        .stored = []{ return RemoteCache::Accounts(); },
+        .remove = [](const std::string &id){ RemoteCache::Remove(id); },
+        .pending = [](const std::string &id){ return !ReadOutbox(id).empty(); },
+        .idle = [](const std::string &id){ SetSyncing(id, false); },
+        .sync = Sync,
+        .log = [&task](CZLogLevel level, const std::string &text){ task.log()(level, "{}", text); }
+    };
 }
 
-Syncer::~Syncer() noexcept
-{
-    m_quit = true; // Requests stop
-    m_worker.reset();
-}
-
-bool Syncer::used(const SVAccount &account) const noexcept
-{
-    return m_accounts->access(AppId) == SVAccounts::Access::Allowed && account.type == SVAccount::Type::CalDAV && account.uses(SVAccount::Contacts);
-}
+Syncer::Syncer(TDTask &task) noexcept :
+    m_sync(Client(task)), m_monitor(AccountsDir(), [this](TDFileMonitor*){ filesChanged(); })
+{}
 
 void Syncer::filesChanged() noexcept
 {
-    std::error_code ec;
-
     // Contacts asks for it, or it changed something
-    if (std::filesystem::remove(SyncRequestPath(), ec))
-        sync(true);
-    else
-        for (const SVAccount &account : m_accounts->accounts())
-            if (!m_busy.contains(account.id) && !ReadOutbox(account.id).empty())
-            {
-                sync(false);
-                break;
-            }
-}
-
-void Syncer::sync(bool now) noexcept
-{
-    m_timer.start(PeriodMs);
-
-    if (now)
-        m_stopped.clear();
-
-    // Accounts removed, or that Contacts can't use any more
-    for (const std::string &id : RemoteCache::Accounts())
-        if (const SVAccount *account { m_accounts->find(id) }; (!account || !used(*account)) && !m_busy.contains(id))
-        {
-            m_task.log()(CZInfo, "Contacts of the account {} removed", id);
-            RemoteCache::Remove(id);
-        }
-
-    // A copy: an answer given right away may change them
-    for (const SVAccount &account : std::vector<SVAccount>(m_accounts->accounts()))
-    {
-        if (!used(account) || m_stopped.contains(account.id))
-            continue;
-
-        if (const auto it { m_busy.find(account.id) }; it != m_busy.end())
-        {
-            it->second = true;
-            continue;
-        }
-
-        m_busy[account.id] = false;
-
-        if (const auto it { m_passwords.find(account.id) }; it != m_passwords.end())
-        {
-            syncAccount(account, it->second);
-            continue;
-        }
-
-        std::weak_ptr<int> alive { m_alive };
-        m_accounts->password(account.id, AppId, [this, alive, id { account.id }](std::optional<std::string> password){
-            if (alive.expired())
-                return;
-
-            const SVAccount *account { m_accounts->find(id) };
-
-            if (!password || !account)
-            {
-                m_busy.erase(id);
-                m_stopped[id] = true; // Not again until something changes: the keyring may ask each time
-                m_task.log()(CZWarning, "The password of the account {} couldn't be read", id);
-                return;
-            }
-
-            m_passwords[id] = *password;
-            syncAccount(*account, *password);
-        });
-    }
-}
-
-void Syncer::syncAccount(const SVAccount &account, const std::string &password) noexcept
-{
-    m_worker->run([this, account, password](sd_bus*) -> std::function<void()> {
-        auto result { std::make_shared<Result>() };
-        const std::string &id { account.id };
-        SVCardDAV dav { account.username, password };
-        dav.setCancelFlag(&m_quit);
-
-        RemoteCache cache;
-        cache.load(id);
-        SetSyncing(id, true);
-
-        // Where they are (accounts added before contacts were don't tell)
-        if (cache.home.empty())
-            cache.home = account.addressBookHome;
-
-        if (cache.home.empty())
-        {
-            SVDAV::Response failed;
-            cache.home = dav.findHome(account.server, account.principal, failed);
-
-            if (cache.home.empty() && !m_quit)
-            {
-                if (failed.status || !failed.error.empty())
-                    result->fail(failed);
-                else
-                {
-                    result->error = "Its server has no contacts";
-
-                    // Told once: it's remembered by there being a file
-                    if (std::error_code ec; !std::filesystem::exists(AccountsDir() / (id + ".conf"), ec))
-                        SetProblem(id, "Its server doesn’t have contacts. You can turn Contacts off for it in System Settings › Internet Accounts.");
-
-                    cache.save(id);
-                }
-            }
-            else
-                cache.save(id);
-        }
-
-        if (!cache.home.empty())
-        {
-            result->ok = Send(id, dav, cache, *result) && Receive(id, dav, cache, *result);
-
-            if (result->ok)
-                ReceivePhotos(id, dav, cache, m_quit, *result);
-        }
-
-        SetSyncing(id, false);
-        return [this, id, result]{ done(id, *result); };
-    });
-}
-
-void Syncer::done(const std::string &id, const Result &result) noexcept
-{
-    const bool again { m_busy[id] };
-    m_busy.erase(id);
-
-    for (const std::string &line : result.log)
-        m_task.log()(CZInfo, "{}", line);
-
-    if (result.unauthorized)
-    {
-        m_task.log()(CZWarning, "The server rejected the password of the account {}", id);
-        m_passwords.erase(id);
-        m_stopped[id] = true;
-        return;
-    }
-
-    if (!result.ok)
-        m_task.log()(CZWarning, "The account {} couldn't be synced: {}", id, result.error);
-
-    // Removed or turned off meanwhile
-    const SVAccount *account { m_accounts->find(id) };
-
-    if (!account || !used(*account) || (again && result.ok))
-        sync(false);
-    else if (!ReadOutbox(id).empty())
-        result.ok ? sync(false) : m_timer.start(RetryMs); // Changed while it was syncing, or not sent
+    std::error_code ec;
+    m_sync.filesChanged(std::filesystem::remove(SyncRequestPath(), ec));
 }

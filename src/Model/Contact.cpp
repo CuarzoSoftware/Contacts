@@ -1,4 +1,5 @@
 #include <Model/Contact.h>
+#include <CZ/Core/CZDate.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -916,8 +917,6 @@ bool Matches(const Contact &c, const std::string &query) noexcept
 
 /* ------------------------------------------- Dates ------------------------------------------- */
 
-static const char *const Months[] { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
-
 static std::optional<Date> Valid(int y, int m, int d) noexcept
 {
     static constexpr int days[] { 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
@@ -976,7 +975,7 @@ std::optional<Date> Date::FromUser(std::string_view text) noexcept
                 i++;
 
             for (int m = 0; i - start >= 3 && m < 12; m++)
-                if (Lower(Months[m]).starts_with(s.substr(start, i - start)))
+                if (Lower(CZ::CZDate::MonthName(m + 1)).starts_with(s.substr(start, i - start)))
                     named = m + 1;
         }
         else
@@ -1019,7 +1018,7 @@ std::string Date::text() const noexcept
 
 std::string Date::shown() const noexcept
 {
-    return std::string(Months[std::clamp(month, 1, 12) - 1]) + " " + std::to_string(day) + (year ? ", " + std::to_string(year) : "");
+    return std::string(CZ::CZDate::MonthName(month)) + " " + std::to_string(day) + (year ? ", " + std::to_string(year) : "");
 }
 
 /* ------------------------------------------- Changes ------------------------------------------- */
