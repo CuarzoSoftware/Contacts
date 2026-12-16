@@ -7,12 +7,6 @@
 #include <CZ/AK/Nodes/AKCoreTextEditor.h>
 #include <CZ/AK/Nodes/AKFormRow.h>
 #include <CZ/AK/Nodes/AKFormSection.h>
-#include <CZ/Heaven/Client/HNAction.h>
-#include <CZ/Heaven/Client/HNClient.h>
-#include <CZ/Heaven/Client/HNDivider.h>
-#include <CZ/Heaven/Client/HNMenu.h>
-#include <CZ/Heaven/Client/HNToggle.h>
-#include <CZ/Heaven/Client/HNTopbar.h>
 #include <CZ/Marco/Nodes/MMenuAction.h>
 #include <CZ/Marco/Nodes/MPopUpButton.h>
 #include <CZ/Core/CZCore.h>
@@ -28,7 +22,6 @@
 #include <set>
 
 using namespace CZ;
-using namespace CZ::HNClientAPI;
 
 namespace CT
 {
@@ -40,36 +33,6 @@ static constexpr float SidebarWidth { 190.f }, SidebarMin { 130.f }, SidebarMax 
 static constexpr float ColumnWidth { 235.f }, ColumnMin { 150.f }, ColumnMax { 420.f };
 static constexpr float CardMin { 380.f };
 static constexpr const char *AppIcon { "contacts" };
-
-// What a shortcut's last part is ("N", "1", "←"...)
-static uint32_t KeyOf(const std::string &key) noexcept
-{
-    static const uint32_t letters[] { KEY_A, KEY_B, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, KEY_H, KEY_I, KEY_J, KEY_K, KEY_L, KEY_M,
-                                      KEY_N, KEY_O, KEY_P, KEY_Q, KEY_R, KEY_S, KEY_T, KEY_U, KEY_V, KEY_W, KEY_X, KEY_Y, KEY_Z };
-
-    if (key.size() == 1)
-    {
-        const char c { key[0] };
-
-        if (c >= 'A' && c <= 'Z')
-            return letters[c - 'A'];
-
-        if (c >= '1' && c <= '9')
-            return KEY_1 + uint32_t(c - '1');
-
-        if (c == '0')
-            return KEY_0;
-    }
-
-    static const std::pair<const char*, uint32_t> named[] {
-        { "⌫", KEY_BACKSPACE }, { "[", KEY_LEFTBRACE }, { "]", KEY_RIGHTBRACE }, { "\\", KEY_BACKSLASH }, { ",", KEY_COMMA }, { "←", KEY_LEFT }, { "→", KEY_RIGHT }, { "↑", KEY_UP }, { "↓", KEY_DOWN }, { "Esc", KEY_ESC } };
-
-    for (const auto &[name, code] : named)
-        if (key == name)
-            return code;
-
-    return 0;
-}
 
 static std::string NameOf(const std::string &id) noexcept
 {
@@ -95,11 +58,6 @@ ContactsWindow::ContactsWindow() noexcept
     setMinSize(SkISize::Make(int(SidebarMin + ColumnMin + CardMin) + 1, 360));
     setKeyboardFocusable(true);
 
-    m_laterTimer.setCallback([this](CZTimer*){
-        for (auto &fn : std::exchange(m_later, {}))
-            fn();
-    });
-
     buildLayout();
 
     App::OnChanged().subscribe(this, [this]{ reload(); });
@@ -115,24 +73,10 @@ ContactsWindow::ContactsWindow() noexcept
         later([=, this]{ tell("“" + account + "” couldn’t be updated.", text); });
     });
 
-    // The menu bar's: shown while it's the active window
-    onStatesChanged.subscribe(this, [this](const auto &){
-        if (states().has(CZWinActivated) && m_topbar)
-            if (auto heaven { App::Heaven() })
-            {
-                updateMenuBar();
-                heaven->setActiveTopbar(m_topbar.get());
-                heaven->commit();
-            }
-    });
-
-    onMappedChanged.subscribe(this, [this]{
-        if (mapped() && !scene().keyboardFocus())
-            setKeyboardFocus(true);
-    });
+    setKeepsKeyboardFocus(true);
+    MDialog::SetDefaultIcon(AppIcon, AKTheme::SystemBrown);
 
     addCommands();
-    buildMenuBar();
     reload();
 
     // The user's own card, else the first one
@@ -147,13 +91,13 @@ ContactsWindow::ContactsWindow() noexcept
 ContactsWindow::~ContactsWindow() noexcept
 {
     m_windows.clear();
-    m_dialog.reset();
     m_spinners.clear();
 
     if (m_card.editing())
         m_card.finish();
 
     m_card.onFinished = {};
+    showDialog(nullptr);
 }
 
 void ContactsWindow::buildLayout() noexcept
@@ -363,7 +307,7 @@ void ContactsWindow::reload() noexcept
         if (!window->reload())
             later([this, id]{ m_windows.erase(id); });
 
-    updateMenuBar();
+    m_commands.update();
 }
 
 void ContactsWindow::reloadSidebar() noexcept
@@ -511,7 +455,7 @@ void ContactsWindow::updateCard() noexcept
     const bool was { std::exchange(m_finishing, true) }; // It may be inside of another one
     m_card.show(ids.size() == 1 ? ids.front() : std::string(), ids.empty() ? "No Card Selected" : Count(ids.size(), "Card", "Cards") + " Selected");
     m_finishing = was;
-    updateMenuBar();
+    m_commands.update();
 }
 
 void ContactsWindow::go(const Place &place) noexcept
@@ -940,7 +884,7 @@ void ContactsWindow::editSmartList(const SmartList &list) noexcept
         });
     }) };
     SmartListDialog *shown { d.get() };
-    dialog(std::move(d));
+    showDialog(std::move(d));
     shown->name.focus();
     shown->name.editor.selectAll();
 }
@@ -1110,24 +1054,14 @@ void ContactsWindow::openSettings() noexcept
         return true;
     });
     d->addButton("Done", MDialog::Role::Default);
-    this->dialog(std::move(dialog));
+    showDialog(std::move(dialog));
 }
 
 /* -------------------------------------------- Menus -------------------------------------------- */
 
 void ContactsWindow::popUp(MToplevel &parent, SkPoint p, const CZInputEvent &press) noexcept
 {
-    m_menu.setMapped(false);
-    m_menu.setParent(&parent);
-    m_menu.layout().setWidthAuto();
-    m_menu.layout().setHeightAuto();
-    m_menu.setAnchorRect(SkIRect::MakeXYWH(int(p.x()) - parent.worldRect().x(), int(p.y()) - parent.worldRect().y(), 1, 1));
-    m_menu.setAnchor(MPopup::Anchor::BottomRight);
-    m_menu.setGravity(MPopup::Gravity::BottomRight);
-    m_menu.setConstraintAdjustment(MPopup::SlideX | MPopup::SlideY | MPopup::FlipX | MPopup::FlipY | MPopup::ResizeY);
-    m_menu.setOffset(0, 0);
-    m_menu.setGrab(&press);
-    m_menu.setMapped(true);
+    m_menu.popupAt(parent, p, &press);
 }
 
 void ContactsWindow::showListMenu(const std::string &key, const CZPointerButtonEvent &e) noexcept
@@ -1176,8 +1110,8 @@ void ContactsWindow::showContactMenu(const std::string &id, const CZPointerButto
     later([this, id, press, pos { AKApp::Get()->pointer().pos() }]{
         m_menu.clear();
         const auto item { [this](const std::string &command, const std::string &title = {}){
-            const Command &c { m_commands[command] };
-            m_menu.addAction(title.empty() ? c.title : title, [this, command]{ later([this, command]{ this->command(command); }); }, !c.enabled || c.enabled());
+            m_menu.addAction(title.empty() ? m_commands.title(command) : title, [this, command]{ later([this, command]{ this->command(command); }); },
+                             m_commands.enabled(command));
         } };
 
         if (id.empty())
@@ -1226,47 +1160,6 @@ void ContactsWindow::showShareMenu(MToplevel &parent, const std::string &id, con
     });
 }
 
-void ContactsWindow::tell(const std::string &title, const std::string &message) noexcept
-{
-    auto d { std::make_unique<MDialog>(title, message) };
-    d->setIcon(AppIcon, AKTheme::SystemBrown);
-    d->addButton("OK", MDialog::Role::Default);
-    dialog(std::move(d));
-}
-
-void ContactsWindow::ask(const std::string &title, const std::string &message, const std::vector<std::string> &buttons,
-                         std::function<void(size_t)> then) noexcept
-{
-    auto d { std::make_unique<MDialog>(title, message) };
-    d->setIcon(AppIcon, AKTheme::SystemBrown);
-
-    for (size_t i = 0; i < buttons.size(); i++)
-    {
-        const MDialog::Role role { i == 0 ? MDialog::Role::Cancel : i + 1 == buttons.size() ? MDialog::Role::Default : MDialog::Role::Normal };
-        d->addButton(buttons[i], role, [this, then, i]{
-            later([then, i]{ then(i); });
-            return true;
-        });
-    }
-
-    dialog(std::move(d));
-}
-
-void ContactsWindow::dialog(std::unique_ptr<MDialog> d) noexcept
-{
-    if (m_dialog)
-        m_dialog->setMapped(false);
-
-    m_dialog = std::move(d);
-    m_dialog->open(*this);
-}
-
-void ContactsWindow::later(std::function<void()> fn) noexcept
-{
-    m_later.emplace_back(std::move(fn));
-    m_laterTimer.start(0); // Also from one of them (the timer is running then)
-}
-
 /* ------------------------------------------ Commands ------------------------------------------ */
 
 void ContactsWindow::addCommands() noexcept
@@ -1275,16 +1168,16 @@ void ContactsWindow::addCommands() noexcept
     const auto some { [this]{ return !m_list.selection().empty(); } };
     const auto isList { [this]{ return (m_place.type == Place::List && App::Data().editable(m_place.id)) || m_place.type == Place::Smart; } };
 
-    add("new-card", "New Card", "⌃N", [this]{ later([this]{ newCard(); }); });
-    add("new-list", "New List", "⌃⇧N", [this]{ later([this]{ newList({}); }); });
-    add("new-list-selection", "New List From Selection", "", [this]{ later([this]{ newList(m_list.selection()); }); }, some);
-    add("new-smart-list", "New Smart List…", "⌃⌥N", [this]{ later([this]{ editSmartList({ {}, "Smart List", true, { Rule {} } }); }); });
-    add("smart-from-search", "New Smart List from Current Search", "", [this]{ later([this]{
+    m_commands.add("new-card", "New Card", "⌃N", [this]{ later([this]{ newCard(); }); });
+    m_commands.add("new-list", "New List", "⌃⇧N", [this]{ later([this]{ newList({}); }); });
+    m_commands.add("new-list-selection", "New List From Selection", "", [this]{ later([this]{ newList(m_list.selection()); }); }, some);
+    m_commands.add("new-smart-list", "New Smart List…", "⌃⌥N", [this]{ later([this]{ editSmartList({ {}, "Smart List", true, { Rule {} } }); }); });
+    m_commands.add("smart-from-search", "New Smart List from Current Search", "", [this]{ later([this]{
         editSmartList({ {}, m_search.text(), true, { { Rule::What::Card, Rule::Is::Contains, m_search.text() } } }); }); },
         [this]{ return !m_search.text().empty(); });
-    add("close", "Close", "⌃W", [this]{ setMapped(false); });
-    add("save", "Save", "⌃S", [this]{ later([this]{ m_card.finish(); }); }, [this]{ return m_card.editing(); });
-    add("import", "Import…", "⌃O", [this]{
+    m_commands.add("close", "Close", "⌃W", [this]{ setMapped(false); });
+    m_commands.add("save", "Save", "⌃S", [this]{ later([this]{ m_card.finish(); }); }, [this]{ return m_card.editing(); });
+    m_commands.add("import", "Import…", "⌃O", [this]{
         MFileChooser::Options options;
         options.title = "Import Cards";
         options.acceptLabel = "Open";
@@ -1295,49 +1188,49 @@ void ContactsWindow::addCommands() noexcept
                 importFiles(files);
         });
     });
-    add("export", "Export vCard…", "", [this]{ exportCards(m_list.selection()); }, some);
+    m_commands.add("export", "Export vCard…", "", [this]{ exportCards(m_list.selection()); }, some);
 
-    add("undo", "Undo", "⌃Z", [this]{ later([]{ App::Undo(); }); }, []{ return App::CanUndo(); });
-    add("redo", "Redo", "⌃⇧Z", [this]{ later([]{ App::Redo(); }); }, []{ return App::CanRedo(); });
-    add("copy", "Copy", "⌃C", [this]{ App::Copy(App::VCards(m_list.selection())); }, some);
-    add("paste", "Paste", "⌃V", [this]{
+    m_commands.add("undo", "Undo", "⌃Z", [this]{ later([]{ App::Undo(); }); }, []{ return App::CanUndo(); }).dynamicTitle = []{ return App::UndoName(); };
+    m_commands.add("redo", "Redo", "⌃⇧Z", [this]{ later([]{ App::Redo(); }); }, []{ return App::CanRedo(); }).dynamicTitle = []{ return App::RedoName(); };
+    m_commands.add("copy", "Copy", "⌃C", [this]{ App::Copy(App::VCards(m_list.selection())); }, some);
+    m_commands.add("paste", "Paste", "⌃V", [this]{
         if (auto clipboard { AKApp::Get()->clipboard() })
             clipboard->requestText([this](std::optional<std::string> text){
                 if (text && text->find("BEGIN:VCARD") != std::string::npos)
                     later([this, text { *text }]{ importText(text); });
             });
     });
-    add("delete", "Delete Card…", "⌫", [this]{ later([this]{ deleteContacts(); }); }, [this]{ return !editableSelection().empty(); });
-    add("remove-from-list", "Remove From List", "", [this]{ later([this]{
+    m_commands.add("delete", "Delete Card…", "⌫", [this]{ later([this]{ deleteContacts(); }); }, [this]{ return !editableSelection().empty(); });
+    m_commands.add("remove-from-list", "Remove From List", "", [this]{ later([this]{
         App::Edit("Remove From List", [ids { m_list.selection() }, list { m_place.id }](Store &store){
             if (List *l { store.list(list) })
                 for (const std::string &id : ids)
                     if (const Contact *c { store.contact(id) })
                         std::erase(l->members, c->uid);
         }); }); }, [=, this]{ return some() && m_place.type == Place::List && App::Data().editable(m_place.id); });
-    add("delete-list", "Delete List…", "", [this]{ later([this]{ deleteList(m_place.key()); }); }, isList);
-    add("rename-list", "Rename List", "", [this]{ later([this]{ setSidebarShown(true); renameList(m_place.key()); }); }, isList);
-    add("edit-smart-list", "Edit Smart List…", "", [this]{ later([this]{
+    m_commands.add("delete-list", "Delete List…", "", [this]{ later([this]{ deleteList(m_place.key()); }); }, isList);
+    m_commands.add("rename-list", "Rename List", "", [this]{ later([this]{ setSidebarShown(true); renameList(m_place.key()); }); }, isList);
+    m_commands.add("edit-smart-list", "Edit Smart List…", "", [this]{ later([this]{
         if (const SmartList *l { App::Data().smartList(m_place.id) })
             editSmartList(*l); }); }, [this]{ return m_place.type == Place::Smart; });
-    add("select-all", "Select All", "⌃A", [this]{ m_list.selectAll(); });
-    add("find", "Find", "⌃F", [this]{ m_search.editor.setKeyboardFocus(true); m_search.editor.selectAll(); });
-    add("edit-card", "Edit Card", "⌃L", [this]{ later([this]{ m_card.editing() ? m_card.finish() : m_card.edit(); }); },
+    m_commands.add("select-all", "Select All", "⌃A", [this]{ m_list.selectAll(); });
+    m_commands.add("find", "Find", "⌃F", [this]{ m_search.editor.setKeyboardFocus(true); m_search.editor.selectAll(); });
+    m_commands.add("edit-card", "Edit Card", "⌃L", [this]{ later([this]{ m_card.editing() ? m_card.finish() : m_card.edit(); }); },
         [=, this]{ return m_card.editing() || (one() && App::Data().editable(m_list.selection().front())); });
-    // Not in the menus: the bar has its own, in the menu with the app's name (see App::Heaven())
-    add("settings", "Settings…", "⌃,", [this]{ later([this]{ openSettings(); }); });
-    add("about", "About Contacts…", "", [this]{ later([]{ App::About(); }); });
+    // Not in the menus: the bar has its own, in the menu with the app's name (see MApp::setAbout())
+    m_commands.add("settings", "Settings…", "⌃,", [this]{ later([this]{ openSettings(); }); });
+    m_commands.add("about", "About Contacts…", "", [this]{ later([]{ MApp::Get()->showAbout(); }); });
 
-    add("lists", "Show Lists", "⌃1", [this]{ setSidebarShown(!m_sidebarShown); }, {}, [this]{ return m_sidebarShown; });
-    add("refresh", "Refresh", "⌃R", []{ App::Refresh(); });
+    m_commands.add("lists", "Show Lists", "⌃1", [this]{ setSidebarShown(!m_sidebarShown); }, {}, [this]{ return m_sidebarShown; });
+    m_commands.add("refresh", "Refresh", "⌃R", []{ App::Refresh(); });
 
-    add("next", "Go to Next Card", "⌃]", [this]{ m_list.move(1, false); });
-    add("previous", "Go to Previous Card", "⌃[", [this]{ m_list.move(-1, false); });
-    add("me", "Go to My Card", "⌃⇧M", [this]{ later([this]{ show({ App::Data().settings.me }); }); },
+    m_commands.add("next", "Go to Next Card", "⌃]", [this]{ m_list.move(1, false); });
+    m_commands.add("previous", "Go to Previous Card", "⌃[", [this]{ m_list.move(-1, false); });
+    m_commands.add("me", "Go to My Card", "⌃⇧M", [this]{ later([this]{ show({ App::Data().settings.me }); }); },
         []{ return App::Data().contact(App::Data().settings.me) != nullptr; });
-    add("make-me", "Make This My Card", "", [this]{ later([id { m_list.selection().front() }]{
+    m_commands.add("make-me", "Make This My Card", "", [this]{ later([id { m_list.selection().front() }]{
         App::EditSettings([&id](Settings &s){ s.me = id; }); }); }, [=, this]{ return one() && m_list.selection().front() != App::Data().settings.me; });
-    add("company", "Mark as a Company", "⌃\\", [this]{ later([id { m_list.selection().front() }]{
+    m_commands.add("company", "Mark as a Company", "⌃\\", [this]{ later([id { m_list.selection().front() }]{
         App::Edit("Mark as a Company", [&id](Store &store){
             if (Contact *c { store.contact(id) })
                 c->company = !c->company;
@@ -1346,13 +1239,13 @@ void ContactsWindow::addCommands() noexcept
             const Contact *c { one() ? App::Data().contact(m_list.selection().front()) : nullptr };
             return c && c->company;
         });
-    add("photo", "Choose Custom Image…", "⌃⌥I", [this]{ m_card.choosePhoto(); },
+    m_commands.add("photo", "Choose Custom Image…", "⌃⌥I", [this]{ m_card.choosePhoto(); },
         [this]{ return m_card.editing() || (!m_card.shown().empty() && App::Data().editable(m_card.shown())); });
-    add("merge", "Merge Selected Cards", "⌃⇧L", [this]{ later([this]{ mergeContacts({ editableSelection() }, "Merge Cards"); }); },
+    m_commands.add("merge", "Merge Selected Cards", "⌃⇧L", [this]{ later([this]{ mergeContacts({ editableSelection() }, "Merge Cards"); }); },
         [this]{ return editableSelection().size() > 1; });
-    add("duplicates", "Look for Duplicates…", "", [this]{ later([this]{ findDuplicates(); }); });
-    add("separate", "Open in Separate Window", "⌃I", [this]{ later([this]{ openSeparately(m_list.selection().front()); }); }, one);
-    add("last-import", "Show Last Import", "⌃⌥L", [this]{ later([this]{
+    m_commands.add("duplicates", "Look for Duplicates…", "", [this]{ later([this]{ findDuplicates(); }); });
+    m_commands.add("separate", "Open in Separate Window", "⌃I", [this]{ later([this]{ openSeparately(m_list.selection().front()); }); }, one);
+    m_commands.add("last-import", "Show Last Import", "⌃⌥L", [this]{ later([this]{
         auto ids { App::Data().settings.lastImport };
         std::erase_if(ids, [](const std::string &id){ return !App::Data().contact(id); });
 
@@ -1360,138 +1253,23 @@ void ContactsWindow::addCommands() noexcept
             show(ids);
         }); }, []{ return !App::Data().settings.lastImport.empty(); });
 
-    add("minimize", "Minimize", "⌃M", [this]{ setMinimized(); });
-    add("zoom-window", "Zoom", "", [this]{ setMaximized(!maximized()); });
-    add("help", "Contacts Help", "", [this]{ later([this]{
+    m_commands.add("minimize", "Minimize", "⌃M", [this]{ setMinimized(); });
+    m_commands.add("zoom-window", "Zoom", "", [this]{ setMaximized(!maximized()); });
+    m_commands.add("help", "Contacts Help", "", [this]{ later([this]{
         tell("Contacts", "Add, edit and group your contacts. The Internet accounts with Contacts turned on in System Settings are shown here and kept up to date."); }); });
-}
 
-void ContactsWindow::add(const std::string &id, const std::string &title, const std::string &shortcut, std::function<void()> run,
-                         std::function<bool()> enabled, std::function<bool()> checked) noexcept
-{
-    Command c;
-    c.title = title;
-    c.shortcut = shortcut;
-    c.run = std::move(run);
-    c.enabled = std::move(enabled);
-    c.checked = std::move(checked);
-
-    // "⌃⇧Z": modifiers, then the key
-    std::string rest { shortcut };
-    const auto strip { [&rest](const std::string &prefix){
-        if (rest.starts_with(prefix) && rest.size() > prefix.size())
-        {
-            rest.erase(0, prefix.size());
-            return true;
-        }
-        return false;
-    } };
-
-    for (bool any { true }; any; )
-    {
-        any = false;
-        if (strip("⌃")) { c.ctrl = true; any = true; }
-        if (strip("⇧")) { c.shift = true; any = true; }
-        if (strip("⌥")) { c.alt = true; any = true; }
-    }
-
-    c.key = shortcut.empty() ? 0 : KeyOf(rest);
-    m_commands[id] = std::move(c);
-    m_commandOrder.push_back(id);
-}
-
-void ContactsWindow::command(const std::string &id) noexcept
-{
-    const auto it { m_commands.find(id) };
-
-    if (it == m_commands.end() || (it->second.enabled && !it->second.enabled()))
-        return;
-
-    it->second.run();
-    updateMenuBar();
-}
-
-void ContactsWindow::buildMenuBar() noexcept
-{
-    auto heaven { App::Heaven() };
-
-    if (!heaven)
-        return;
-
-    m_topbar = HNTopbar::Make();
-
-    if (!m_topbar)
-        return;
-
-    const std::vector<std::pair<std::string, std::vector<std::string>>> menus {
+    m_commands.setMenuBar({
         { "File", { "new-card", "new-list", "new-list-selection", "new-smart-list", "smart-from-search", "-", "close", "save", "-", "import", "export" } },
         { "Edit", { "undo", "redo", "-", "copy", "paste", "delete", "-", "remove-from-list", "delete-list", "rename-list", "edit-smart-list", "-", "select-all", "find", "-", "edit-card" } },
         { "View", { "lists", "-", "refresh" } },
         { "Card", { "next", "previous", "-", "me", "make-me", "-", "company", "photo", "-", "merge", "duplicates", "-", "separate", "last-import" } },
         { "Window", { "minimize", "zoom-window" } },
-        { "Help", { "help" } } };
-
-    for (const auto &[menuTitle, ids] : menus)
-    {
-        auto menu { HNMenu::Make(menuTitle, "", true, m_topbar.get()) };
-
-        if (!menu)
-            continue;
-
-        m_menuObjects.emplace_back(menu);
-        menu->onAboutToShow.subscribe(this, [this](HNMenu*){ updateMenuBar(); });
-
-        for (const auto &id : ids)
-        {
-            if (id == "-")
-            {
-                m_menuObjects.emplace_back(HNDivider::Make("", menu.get()));
-                continue;
-            }
-
-            const Command &c { m_commands[id] };
-
-            if (c.checked)
-            {
-                if (auto toggle { HNToggle::Make(c.title, "", c.shortcut, c.checked(), true, menu.get()) })
-                {
-                    toggle->onClicked.subscribe(this, [this, id](HNObject*){ command(id); });
-                    m_menuToggles.emplace_back(id, toggle);
-                }
-                continue;
-            }
-
-            if (auto action { HNAction::Make(c.title, "", c.shortcut, true, menu.get()) })
-            {
-                action->onClicked.subscribe(this, [this, id](HNObject*){ command(id); });
-                m_menuActions.emplace_back(id, action);
-            }
-        }
-    }
+        { "Help", { "help" } } });
 }
 
-void ContactsWindow::updateMenuBar() noexcept
+void ContactsWindow::command(const std::string &id) noexcept
 {
-    auto heaven { App::Heaven() };
-
-    if (!heaven || !m_topbar)
-        return;
-
-    for (auto &[id, action] : m_menuActions)
-    {
-        const Command &c { m_commands[id] };
-        action->setEnabled(!c.enabled || c.enabled());
-
-        if (id == "undo")
-            action->setTitle(App::UndoName());
-        else if (id == "redo")
-            action->setTitle(App::RedoName());
-    }
-
-    for (auto &[id, toggle] : m_menuToggles)
-        toggle->setChecked(m_commands[id].checked());
-
-    heaven->commit();
+    m_commands.run(id);
 }
 
 bool ContactsWindow::shortcut(const CZKeyboardKeyEvent &e) noexcept
@@ -1499,10 +1277,7 @@ bool ContactsWindow::shortcut(const CZKeyboardKeyEvent &e) noexcept
     const uint32_t code { e.code == KEY_DELETE ? uint32_t(KEY_BACKSPACE) : e.code };
     const bool typing { dynamic_cast<AKCoreTextEditor*>(scene().keyboardFocus()) != nullptr };
     auto keymap { CZCore::Get()->keymap() };
-    const auto held { [&keymap](const char *mod){
-        return keymap && xkb_state_mod_name_is_active(keymap->state(), mod, XKB_STATE_MODS_DEPRESSED) > 0;
-    }};
-    const bool ctrl { held(XKB_MOD_NAME_CTRL) }, shift { held(XKB_MOD_NAME_SHIFT) }, alt { held(XKB_MOD_NAME_ALT) };
+    const bool ctrl { keymap && keymap->ctrl() }, shift { keymap && keymap->shift() }, alt { keymap && keymap->alt() };
 
     if (code == KEY_TAB && !ctrl && !alt)
         return m_card.focusNext(shift);
@@ -1511,12 +1286,8 @@ bool ContactsWindow::shortcut(const CZKeyboardKeyEvent &e) noexcept
     if (typing && (!ctrl || code == KEY_A || code == KEY_C || code == KEY_X || code == KEY_V || code == KEY_Z || code == KEY_BACKSPACE))
         return false;
 
-    for (const auto &id : m_commandOrder)
-        if (const Command &c { m_commands[id] }; c.key != 0 && c.key == code && c.ctrl == ctrl && c.shift == shift && c.alt == alt)
-        {
-            command(id);
-            return true;
-        }
+    if (m_commands.handleKey(e))
+        return true;
 
     if (ctrl || alt || typing)
         return false;
@@ -1546,9 +1317,6 @@ void ContactsWindow::pointerButtonEvent(const CZPointerButtonEvent &e)
 {
     MToplevel::pointerButtonEvent(e);
 
-    // A click out of a field leaves the keyboard to no one: then the shortcuts wouldn't come
-    if (e.pressed && !scene().keyboardFocus())
-        setKeyboardFocus(true);
 }
 
 void ContactsWindow::keyboardKeyEvent(const CZKeyboardKeyEvent &e)

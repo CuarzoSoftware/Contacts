@@ -14,6 +14,8 @@
 #include <CZ/Marco/Nodes/MSidebar.h>
 #include <CZ/Marco/Roles/MDialog.h>
 #include <CZ/Marco/Roles/MMenu.h>
+#include <CZ/Marco/MApp.h>
+#include <CZ/Marco/MCommands.h>
 #include <CZ/Marco/Roles/MToplevel.h>
 #include <CZ/Core/CZTimer.h>
 #include <filesystem>
@@ -23,7 +25,6 @@
 #include <string>
 #include <vector>
 
-namespace CZ::HNClientAPI { class HNTopbar; class HNObject; class HNAction; class HNToggle; }
 
 namespace CT
 {
@@ -51,16 +52,6 @@ protected:
     void pointerButtonEvent(const CZ::CZPointerButtonEvent &e) override;
 
 private:
-    struct Command
-    {
-        std::string title, shortcut;
-        uint32_t key { 0 };
-        bool ctrl {}, shift {}, alt {};
-        std::function<void()> run;
-        std::function<bool()> enabled;
-        std::function<bool()> checked;
-    };
-
     /// What's selected in the sidebar: everything, what's in an account, a list or a smart one.
     struct Place
     {
@@ -89,10 +80,6 @@ private:
     /* Commands */
 
     void addCommands() noexcept;
-    void add(const std::string &id, const std::string &title, const std::string &shortcut, std::function<void()> run,
-             std::function<bool()> enabled = {}, std::function<bool()> checked = {}) noexcept;
-    void buildMenuBar() noexcept;
-    void updateMenuBar() noexcept;
     bool shortcut(const CZ::CZKeyboardKeyEvent &e) noexcept;
 
     void newCard() noexcept;
@@ -119,12 +106,6 @@ private:
     void showContactMenu(const std::string &id, const CZ::CZPointerButtonEvent &e) noexcept;
     void showShareMenu(CZ::MToplevel &parent, const std::string &id, const CZ::CZPointerButtonEvent &e) noexcept;
     void popUp(CZ::MToplevel &parent, SkPoint pos, const CZ::CZInputEvent &press) noexcept;
-    void ask(const std::string &title, const std::string &message, const std::vector<std::string> &buttons,
-             std::function<void(size_t button)> then) noexcept;
-    void dialog(std::unique_ptr<CZ::MDialog> dialog) noexcept;
-    void tell(const std::string &title, const std::string &message) noexcept;
-    void later(std::function<void()> fn) noexcept;
-
     Place m_place;
     std::string m_sidebarWas;       // What it was made from
     std::string m_renaming;         // The key of a list
@@ -158,20 +139,12 @@ private:
 
     /* Commands and menus */
 
-    std::map<std::string, Command> m_commands;
-    std::vector<std::string> m_commandOrder;
-    std::shared_ptr<CZ::HNClientAPI::HNTopbar> m_topbar;
-    std::vector<std::shared_ptr<CZ::HNClientAPI::HNObject>> m_menuObjects;
-    std::vector<std::pair<std::string, std::shared_ptr<CZ::HNClientAPI::HNAction>>> m_menuActions;
-    std::vector<std::pair<std::string, std::shared_ptr<CZ::HNClientAPI::HNToggle>>> m_menuToggles;
+    CZ::MCommands m_commands { this };
 
     CZ::MMenu m_menu;
     CZ::MFileChooser m_chooser;
-    std::unique_ptr<CZ::MDialog> m_dialog;
     std::map<std::string, std::unique_ptr<CardWindow>> m_windows; // By Contact::id
 
-    CZ::CZTimer m_laterTimer;
-    std::vector<std::function<void()>> m_later;
 };
 
 }

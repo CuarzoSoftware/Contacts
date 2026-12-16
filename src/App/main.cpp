@@ -48,7 +48,7 @@ int main(int argc, char **argv)
     MTheme::CSDMoveOutset = 100; // The window is also dragged by the top of the card (its photo and name)
     App::Load();
     App::InitBus();
-    App::Heaven(); // The menu bar's name
+    App::InitMenuBar();
 
     ContactsWindow &window { App::Window() };
     window.setMapped(true);

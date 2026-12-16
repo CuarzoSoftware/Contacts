@@ -10,7 +10,6 @@
 #include <vector>
 
 namespace CZ { class RImage; }
-namespace CZ::HNClientAPI { class HNClient; }
 
 namespace CT
 {
@@ -96,11 +95,8 @@ namespace App
     /// The window (made on first use).
     ContactsWindow &Window() noexcept;
 
-    /// The menu bar's connection (Heaven), nullptr: no menu bar.
-    std::shared_ptr<CZ::HNClientAPI::HNClient> Heaven() noexcept;
-
-    /// Shows what the app is (the bar's "About" item).
-    void About(const std::string &activationToken = {}) noexcept;
+    /// The bar's app menu: its name, About and Settings (see MApp::setAbout()).
+    void InitMenuBar() noexcept;
 
     /// Owns `org.cuarzo.Contacts` on the session bus, so launching it again shows this one (see main()).
     void InitBus() noexcept;
