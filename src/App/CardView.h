@@ -82,7 +82,6 @@ public:
 
 protected:
     void layoutEvent(const CZ::CZLayoutEvent &e) override;
-    void colorSchemeEvent(const CZ::CZColorSchemeEvent &e) override;
 
 private:
     class Row;          // What's known, with its label

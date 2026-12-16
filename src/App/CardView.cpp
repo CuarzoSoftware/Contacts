@@ -107,7 +107,6 @@ public:
     ActionButton(const std::string &icon, const std::string &text, bool enabled, AKNode *parent) noexcept :
         AKContainer(YGFlexDirectionColumn, false, parent), m_icon(icon, 16, &m_circle), m_enabled(enabled)
     {
-        const SkRegion empty;
         layout().setWidth(68.f);
         layout().setAlignItems(YGAlignCenter);
         layout().setGap(YGGutterRow, 5.f);
@@ -116,7 +115,7 @@ public:
         m_circle.layout().setHeight(28.f);
         m_circle.layout().setAlignItems(YGAlignCenter);
         m_circle.layout().setJustifyContent(YGJustifyCenter);
-        m_icon.setInputRegion(&empty);
+        m_icon.setPassive();
         m_text.setText(text);
         m_text.setFontSize(11.f);
         updateColors();
@@ -140,21 +139,14 @@ protected:
             onClick();
     }
 
-    void colorSchemeEvent(const CZColorSchemeEvent &e) override
-    {
-        AKContainer::colorSchemeEvent(e);
-        updateColors();
-    }
-
 private:
     void updateColors() noexcept
     {
-        const auto scheme { colorScheme() };
-        m_circle.setBackgroundColor(m_enabled ? AKTheme::ControlAccent.resolve(scheme) : AKTheme::ControlColor.resolve(scheme));
+        m_circle.setBackgroundColor(m_enabled ? AKTheme::ControlAccent : AKTheme::ControlColor);
         m_circle.setStrokeWidth(m_enabled ? 0 : 1);
-        m_circle.setStrokeColor(AKTheme::Separator.resolve(scheme));
+        m_circle.setStrokeColor(AKTheme::Separator);
         m_circle.setOpacity(m_pressed ? 0.7f : 1.f);
-        m_icon.setColor(m_enabled ? SK_ColorWHITE : AKTheme::TertiaryLabel.resolve(scheme));
+        m_icon.setColor(m_enabled ? AKTheme::White : AKTheme::TertiaryLabel);
         m_text.setTextColor(m_enabled ? AKTheme::ControlAccent : AKTheme::TertiaryLabel);
     }
 
@@ -299,6 +291,7 @@ CardView::CardView(AKNode *parent) noexcept : AKContainer(YGFlexDirectionColumn,
     for (AKNode *node : std::initializer_list<AKNode*>{ this, &m_scroll, m_scroll.slot(), &m_page })
         node->userCaps.add(UCWindowMove);
 
+    m_scroll.setKeyboardScrolling(false); // The arrow keys move the list's selection, or a field's caret
     m_scroll.layout().setFlex(1.f);
     m_scroll.verticalBar().setRailVisible(false);
     m_page.layout().setWidthPercent(100.f);
@@ -321,7 +314,7 @@ CardView::CardView(AKNode *parent) noexcept : AKContainer(YGFlexDirectionColumn,
         button->setBackgroundColor(AKTheme::ControlColor);
         button->setContentColor(AKTheme::ControlText);
         button->setStrokeWidth(1);
-        button->setStrokeColor(AKTheme::Separator.resolve(colorScheme()));
+        button->setStrokeColor(AKTheme::Separator);
         button->layout().setHeight(22.f);
         button->layout().setWidth(button == &editButton ? 71.f : 39.f);
     }
@@ -1210,14 +1203,6 @@ void CardView::layoutEvent(const CZLayoutEvent &e)
     updateWidths();
     m_message.layout().setPosition(YGEdgeLeft, std::round((layout().calculatedWidth() - m_message.layout().calculatedWidth()) / 2.f));
     m_message.layout().setPosition(YGEdgeTop, std::round((layout().calculatedHeight() - m_message.layout().calculatedHeight()) / 2.f));
-}
-
-void CardView::colorSchemeEvent(const CZColorSchemeEvent &e)
-{
-    AKContainer::colorSchemeEvent(e);
-
-    for (AKButton *button : { &addButton, &editButton, &shareButton })
-        button->setStrokeColor(AKTheme::Separator.resolve(colorScheme()));
 }
 
 }

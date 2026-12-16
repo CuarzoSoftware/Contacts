@@ -4,6 +4,7 @@
 #include <CZ/AK/AKTheme.h>
 #include <CZ/Core/CZCore.h>
 #include <CZ/Core/CZKeymap.h>
+#include <CZ/Core/CZMouseSettings.h>
 #include <CZ/Core/CZTime.h>
 #include <CZ/Core/Events/CZColorSchemeEvent.h>
 #include <CZ/Core/Events/CZPointerButtonEvent.h>
@@ -25,10 +26,9 @@ static const SkFontStyle Bold { SkFontStyle::kBold_Weight, SkFontStyle::kNormal_
 
 ContactRow::ContactRow() noexcept : AKContainer(YGFlexDirectionRow)
 {
-    const SkRegion empty;
     layout().setHeight(Height);
 
-    m_fill.setInputRegion(&empty);
+    m_fill.setPassive();
     m_fill.layout().setFlex(1.f);
     m_fill.layout().setFlexDirection(YGFlexDirectionRow);
     m_fill.layout().setAlignItems(YGAlignCenter);
@@ -43,9 +43,9 @@ ContactRow::ContactRow() noexcept : AKContainer(YGFlexDirectionRow)
     }
 
     m_bold.setFontStyle(Bold);
-    m_spacer.setInputRegion(&empty);
+    m_spacer.setPassive();
     m_spacer.layout().setFlexGrow(1.f);
-    m_me.setInputRegion(&empty);
+    m_me.setPassive();
 
     // The letter, and the line below it
     m_letter.setFontSize(11.f);
@@ -54,7 +54,7 @@ ContactRow::ContactRow() noexcept : AKContainer(YGFlexDirectionRow)
     m_letter.layout().setPositionType(YGPositionTypeAbsolute);
     m_letter.layout().setPosition(YGEdgeLeft, 6.f);
     m_letter.layout().setPosition(YGEdgeBottom, 5.f);
-    m_line.setInputRegion(&empty);
+    m_line.setPassive();
     m_line.setColor(AKTheme::Separator);
     m_line.layout().setPositionType(YGPositionTypeAbsolute);
     m_line.layout().setPosition(YGEdgeHorizontal, 6.f);
@@ -84,15 +84,16 @@ void ContactRow::showName(const ShownName &name, bool me, bool selected, bool ac
     }
 
     m_me.setVisible(me);
-    m_me.setColor((selected && active ? AKTheme::White : AKTheme::SecondaryLabel).resolve(colorScheme()));
-    m_fill.setBackgroundColor(!selected ? SK_ColorTRANSPARENT :
-        (active ? AKTheme::ControlAccent : AKTheme::UnemphasizedSelectedContentBackground).resolve(colorScheme()));
+    m_me.setColor(selected && active ? AKTheme::White : AKTheme::SecondaryLabel);
+    m_fill.setBackgroundColor(!selected ? CZAdaptiveColor(SK_ColorTRANSPARENT) :
+        active ? AKTheme::ControlAccent : AKTheme::UnemphasizedSelectedContentBackground);
 }
 
 /* ----------------------------------------- ContactList ----------------------------------------- */
 
 ContactList::ContactList(AKNode *parent) noexcept : AKListView(parent)
 {
+    setKeyboardScrolling(false); // They move the selection
     setRowHeight(ContactRow::Height);
     setContentPadding(10.f);
     setRowBackground(AKTheme::WindowBackground);
@@ -317,7 +318,7 @@ void ContactList::pointerButtonEvent(const CZPointerButtonEvent &e)
     m_pressPos = AKApp::Get()->pointer().pos();
 
     const UInt64 now { CZTime::Ms() };
-    const bool twice { m_lastClick == id && now - m_lastClickMs < 400 };
+    const bool twice { m_lastClick == id && now - m_lastClickMs < CZMouseSettings::DoubleClickMs() };
     m_lastClick = twice ? std::string() : id;
     m_lastClickMs = now;
 

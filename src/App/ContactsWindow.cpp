@@ -164,6 +164,7 @@ void ContactsWindow::buildLayout() noexcept
     sidebar.header.layout().setHeight(HeaderHeight);
     sidebar.header.layout().setPadding(YGEdgeLeft, 12.f);
     sidebar.content.layout().setFlex(1.f);
+    m_lists.setKeyboardScrolling(false); // The arrow keys move the contacts' selection
     m_lists.layout().setFlex(1.f);
     m_lists.onSelectionChanged.subscribe(this, [this](AKSidebarItem *item){
         if (item && !m_reloading)
@@ -247,13 +248,12 @@ void ContactsWindow::buildLayout() noexcept
 
     /* Dragging contacts to a list */
 
-    const SkRegion empty;
-    m_drag.setInputRegion(&empty);
+    m_drag.setPassive();
     m_drag.layout().setPositionType(YGPositionTypeAbsolute);
     m_drag.layout().setHeight(18.f);
     m_drag.layout().setPadding(YGEdgeHorizontal, 8.f);
     m_drag.layout().setAlignItems(YGAlignCenter);
-    m_drag.setBackgroundColor(AKTheme::ControlAccent.resolve(colorScheme()));
+    m_drag.setBackgroundColor(AKTheme::ControlAccent);
     m_drag.setVisible(false);
     m_dragText.setFontSize(11.f);
     m_dragText.setTextColor(AKTheme::White);
