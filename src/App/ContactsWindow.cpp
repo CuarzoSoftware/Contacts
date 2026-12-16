@@ -1324,7 +1324,9 @@ void ContactsWindow::addCommands() noexcept
     add("find", "Find", "⌃F", [this]{ m_search.editor.setKeyboardFocus(true); m_search.editor.selectAll(); });
     add("edit-card", "Edit Card", "⌃L", [this]{ later([this]{ m_card.editing() ? m_card.finish() : m_card.edit(); }); },
         [=, this]{ return m_card.editing() || (one() && App::Data().editable(m_list.selection().front())); });
+    // Not in the menus: the bar has its own, in the menu with the app's name (see App::Heaven())
     add("settings", "Settings…", "⌃,", [this]{ later([this]{ openSettings(); }); });
+    add("about", "About Contacts…", "", [this]{ later([]{ App::About(); }); });
 
     add("lists", "Show Lists", "⌃1", [this]{ setSidebarShown(!m_sidebarShown); }, {}, [this]{ return m_sidebarShown; });
     add("refresh", "Refresh", "⌃R", []{ App::Refresh(); });
@@ -1422,7 +1424,7 @@ void ContactsWindow::buildMenuBar() noexcept
         return;
 
     const std::vector<std::pair<std::string, std::vector<std::string>>> menus {
-        { "File", { "new-card", "new-list", "new-list-selection", "new-smart-list", "smart-from-search", "-", "close", "save", "-", "import", "export", "-", "settings" } },
+        { "File", { "new-card", "new-list", "new-list-selection", "new-smart-list", "smart-from-search", "-", "close", "save", "-", "import", "export" } },
         { "Edit", { "undo", "redo", "-", "copy", "paste", "delete", "-", "remove-from-list", "delete-list", "rename-list", "edit-smart-list", "-", "select-all", "find", "-", "edit-card" } },
         { "View", { "lists", "-", "refresh" } },
         { "Card", { "next", "previous", "-", "me", "make-me", "-", "company", "photo", "-", "merge", "duplicates", "-", "separate", "last-import" } },
