@@ -62,12 +62,8 @@ ContactsWindow::ContactsWindow() noexcept
 
     App::OnChanged().subscribe(this, [this]{ reload(); });
     App::OnSyncingChanged().subscribe(this, [this]{
-        for (auto &[account, spinner] : m_spinners)
-        {
-            const bool syncing { App::Syncing(account) };
-            spinner->setVisible(syncing);
-            syncing ? spinner->start() : spinner->stop();
-        }
+        for (auto &[account, section] : m_accounts)
+            section->setBusy(App::Syncing(account));
     });
     App::OnProblem().subscribe(this, [this](const std::string &account, const std::string &text){
         later([=, this]{ tell("“" + account + "” couldn’t be updated.", text); });
@@ -91,7 +87,7 @@ ContactsWindow::ContactsWindow() noexcept
 ContactsWindow::~ContactsWindow() noexcept
 {
     m_windows.clear();
-    m_spinners.clear();
+    m_accounts.clear();
 
     if (m_card.editing())
         m_card.finish();
@@ -214,22 +210,17 @@ void ContactsWindow::buildLayout() noexcept
         m_drag.layout().setPosition(YGEdgeTop, pos.y() - float(worldRect().y()) + 8.f);
         m_dropKey.clear();
 
-        for (AKSidebarItem *item : m_lists.items())
-        {
-            const Place place { Place::From(item->id) };
-            bool over { m_sidebarShown && item->worldRect().contains(int(pos.x()), int(pos.y())) };
-            over = over && ((place.type == Place::List && App::Data().editable(place.id)) || (place.type == Place::Account && App::Data().writable(place.id)));
-            item->setDropTarget(over);
-
-            if (over)
-                m_dropKey = item->id;
-        }
+        const AKSidebarItem *target { m_lists.setDropTargetAt(pos, [this](const AKSidebarItem &item){
+            const Place place { Place::From(item.id) };
+            return m_sidebarShown && ((place.type == Place::List && App::Data().editable(place.id)) ||
+                                      (place.type == Place::Account && App::Data().writable(place.id)));
+        }) };
+        m_dropKey = target ? target->id : std::string();
     };
     m_list.onDragEnd = [this](bool done){
         m_drag.setVisible(false);
 
-        for (AKSidebarItem *item : m_lists.items())
-            item->setDropTarget(false);
+        m_lists.clearDropTarget();
 
         if (const std::string key { std::exchange(m_dropKey, {}) }; done && !key.empty())
             later([this, key, ids { m_list.selection() }]{ dropOn(key, ids); });
@@ -376,7 +367,7 @@ void ContactsWindow::reloadSidebar() noexcept
     if (now != m_sidebarWas)
     {
         m_sidebarWas = now;
-        m_spinners.clear();
+        m_accounts.clear();
         m_lists.clear();
 
         for (const Section &s : sections)
@@ -398,14 +389,8 @@ void ContactsWindow::reloadSidebar() noexcept
 
             if (!s.account.empty() && s.account != "-")
             {
-                auto &spinner { m_spinners[s.account] = std::make_unique<AKActivityIndicator>(12, &section) };
-                spinner->layout().setPositionType(YGPositionTypeAbsolute);
-                spinner->layout().setPosition(YGEdgeRight, 6.f);
-                spinner->layout().setPosition(YGEdgeTop, 7.f);
-                spinner->setVisible(App::Syncing(s.account));
-
-                if (App::Syncing(s.account))
-                    spinner->start();
+                section.setBusy(App::Syncing(s.account));
+                m_accounts[s.account] = &section;
             }
         }
     }

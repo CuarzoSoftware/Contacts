@@ -1,17 +1,13 @@
 // The photos of contacts: read to be shown, and made from a picture file.
 #include <App/App.h>
-#include <CZ/Ream/RCore.h>
-#include <CZ/Ream/RDevice.h>
+#include <CZ/AK/AKPicture.h>
 #include <CZ/Ream/RImage.h>
-#include <CZ/skia/codec/SkCodec.h>
-#include <CZ/skia/codec/SkEncodedOrigin.h>
 #include <CZ/skia/core/SkBitmap.h>
 #include <CZ/skia/core/SkCanvas.h>
 #include <CZ/skia/core/SkData.h>
 #include <CZ/skia/core/SkImage.h>
 #include <CZ/skia/core/SkStream.h>
 #include <CZ/skia/encode/SkJpegEncoder.h>
-#include <drm_fourcc.h>
 #include <algorithm>
 #include <map>
 
@@ -25,49 +21,15 @@ static constexpr int PhotoSize { 512 }; // Of new ones, in pixels
 /// @p data decoded, its centered square (upright) @p size pixels wide at most. Empty if it isn't a picture.
 static SkBitmap Decode(const std::string &data, int size) noexcept
 {
+    const SkBitmap full { AKPicture::Decode(SkData::MakeWithoutCopy(data.data(), data.size()),
+        [size](SkISize whole){ return AKPicture::Covering(whole, SkISize::Make(size, size)); }) };
+    const int side { std::min({ full.width(), full.height(), size }) };
     SkBitmap out;
-    auto codec { SkCodec::MakeFromData(SkData::MakeWithoutCopy(data.data(), data.size())) };
 
-    if (!codec)
-        return out;
-
-    // JPEGs can be decoded smaller than they are (a photo of a camera is huge)
-    const SkISize whole { codec->dimensions() };
-
-    if (whole.isEmpty() || int64_t(whole.width()) * whole.height() > 200'000'000)
-        return out;
-
-    const float wanted { std::min(1.f, float(size) / float(std::min(whole.width(), whole.height()))) };
-    SkISize scaled { codec->getScaledDimensions(wanted) };
-
-    if (std::min(scaled.width(), scaled.height()) < std::min(size, std::min(whole.width(), whole.height())))
-        scaled = whole;
-
-    SkBitmap full;
-
-    if (!full.tryAllocPixels(SkImageInfo::Make(scaled, kRGBA_8888_SkColorType, kPremul_SkAlphaType)))
-        return out;
-
-    const auto result { codec->getPixels(full.info(), full.getPixels(), full.rowBytes()) };
-
-    if (result != SkCodec::kSuccess && result != SkCodec::kIncompleteInput && result != SkCodec::kErrorInInput)
-        return out;
-
-    full.setImmutable();
-    const SkEncodedOrigin origin { codec->getOrigin() };
-    const bool turned { SkEncodedOriginSwapsWidthHeight(origin) };
-    const SkISize upright { turned ? SkISize::Make(scaled.height(), scaled.width()) : scaled };
-    const int side { std::min(upright.width(), upright.height()) }, to { std::min(side, size) };
-
-    if (!out.tryAllocPixels(SkImageInfo::Make(to, to, kRGBA_8888_SkColorType, kPremul_SkAlphaType)))
+    if (full.isNull() || !out.tryAllocPixels(full.info().makeWH(side, side)) ||
+        !full.readPixels(out.pixmap(), (full.width() - side) / 2, (full.height() - side) / 2))
         return {};
 
-    SkCanvas canvas { out };
-    canvas.clear(SK_ColorTRANSPARENT);
-    canvas.scale(float(to) / float(side), float(to) / float(side));
-    canvas.translate(float(side - upright.width()) / 2.f, float(side - upright.height()) / 2.f);
-    canvas.concat(SkEncodedOriginToMatrix(origin, upright.width(), upright.height()));
-    canvas.drawImage(full.asImage(), 0.f, 0.f, SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear));
     return out;
 }
 
@@ -84,24 +46,7 @@ std::shared_ptr<RImage> PhotoImage(const Contact &c) noexcept
         if (auto image { it->second.second.lock() })
             return image;
 
-    auto ream { RCore::Get() };
-
-    if (!ream || !ream->mainDevice())
-        return {};
-
-    const auto &formats { ream->mainDevice()->textureFormats().formats() };
-    const auto format { formats.find(DRM_FORMAT_ABGR8888) }; // RGBA in memory
-    const SkBitmap bitmap { format == formats.end() ? SkBitmap {} : Decode(*c.photo.data, 256) };
-
-    if (bitmap.isNull())
-        return {};
-
-    RPixelBufferInfo info {};
-    info.pixels = static_cast<UInt8*>(bitmap.getPixels());
-    info.stride = UInt32(bitmap.rowBytes());
-    info.format = format->format();
-    info.size = bitmap.dimensions();
-    auto image { RImage::MakeFromPixels(info, *format) };
+    auto image { AKPicture::MakeImage(Decode(*c.photo.data, 256)) };
 
     if (image)
         images[c.photo.data.get()] = { c.photo.data, image };

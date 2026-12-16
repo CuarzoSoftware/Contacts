@@ -91,9 +91,8 @@ void ContactRow::showName(const ShownName &name, bool me, bool selected, bool ac
 
 /* ----------------------------------------- ContactList ----------------------------------------- */
 
-ContactList::ContactList(AKNode *parent) noexcept : AKListView(parent)
+ContactList::ContactList(AKNode *parent) noexcept : AKSelectableList(parent)
 {
-    setKeyboardScrolling(false); // They move the selection
     setRowHeight(ContactRow::Height);
     setContentPadding(10.f);
     setRowBackground(AKTheme::WindowBackground);
@@ -109,7 +108,7 @@ ContactList::ContactList(AKNode *parent) noexcept : AKListView(parent)
         const Item &item { m_items[index] };
 
         if (item.letter.empty())
-            row.showName(item.name, item.me, m_selected.contains(item.id), activated());
+            row.showName(item.name, item.me, selected(item.id), activated());
         else
             row.showLetter(item.letter);
     };
@@ -118,110 +117,12 @@ ContactList::ContactList(AKNode *parent) noexcept : AKListView(parent)
 void ContactList::setItems(std::vector<Item> items) noexcept
 {
     m_items = std::move(items);
-    setItemCount(m_items.size());
-    reloadItems();
-
-    const auto before { m_selected };
-    std::erase_if(m_selected, [this](const std::string &id){ return indexOf(id) == None; });
-
-    if (before != m_selected)
-        onSelectionChanged.notify();
-}
-
-size_t ContactList::indexOf(const std::string &id) const noexcept
-{
-    if (!id.empty())
-        for (size_t i = 0; i < m_items.size(); i++)
-            if (m_items[i].id == id)
-                return i;
-
-    return None;
-}
-
-std::vector<std::string> ContactList::selection() const noexcept
-{
-    std::vector<std::string> out;
+    std::vector<std::string> ids;
 
     for (const Item &item : m_items)
-        if (!item.id.empty() && m_selected.contains(item.id))
-            out.push_back(item.id);
+        ids.push_back(item.id); // Empty: a letter
 
-    return out;
-}
-
-void ContactList::changed(const std::set<std::string> &before) noexcept
-{
-    if (before == m_selected)
-        return;
-
-    for (size_t i = 0; i < m_items.size(); i++)
-        if (!m_items[i].id.empty() && before.contains(m_items[i].id) != m_selected.contains(m_items[i].id))
-            reloadItem(i);
-
-    onSelectionChanged.notify();
-}
-
-void ContactList::select(const std::vector<std::string> &ids, bool reveal) noexcept
-{
-    const auto before { m_selected };
-    m_selected.clear();
-
-    for (const std::string &id : ids)
-        if (indexOf(id) != None)
-            m_selected.insert(id);
-
-    if (!ids.empty())
-    {
-        m_anchor = m_cursor = ids.front();
-
-        if (const size_t index { indexOf(ids.front()) }; reveal && index != None)
-            scrollToItem(index);
-    }
-
-    changed(before);
-}
-
-void ContactList::selectAll() noexcept
-{
-    const auto before { m_selected };
-
-    for (const Item &item : m_items)
-        if (!item.id.empty())
-            m_selected.insert(item.id);
-
-    changed(before);
-}
-
-void ContactList::move(int by, bool extend) noexcept
-{
-    std::vector<size_t> rows; // Without the letters
-
-    for (size_t i = 0; i < m_items.size(); i++)
-        if (!m_items[i].id.empty())
-            rows.push_back(i);
-
-    if (rows.empty())
-        return;
-
-    const auto at { std::find(rows.begin(), rows.end(), indexOf(m_cursor)) };
-    const int64_t from { at == rows.end() || m_selected.empty() ? (by > 0 ? -1 : int64_t(rows.size())) : at - rows.begin() };
-    const size_t to { size_t(std::clamp<int64_t>(from + by, 0, int64_t(rows.size()) - 1)) };
-    const auto before { m_selected };
-    m_cursor = m_items[rows[to]].id;
-
-    if (!extend || m_anchor.empty())
-        m_anchor = m_cursor;
-
-    m_selected.clear();
-    const auto [first, last] { std::minmax({ std::min(indexOf(m_anchor), m_items.size() - 1), rows[to] }) };
-
-    for (size_t i = first; i <= last; i++)
-        if (!m_items[i].id.empty())
-            m_selected.insert(m_items[i].id);
-
-    // With its letter, if it's the first one
-    scrollToItem(rows[to] > 0 && by < 0 && !m_items[rows[to] - 1].letter.empty() ? rows[to] - 1 : rows[to]);
-    changed(before);
+    setRows(std::move(ids));
 }
 
 void ContactList::jumpTo(const std::string &typed) noexcept
@@ -231,154 +132,6 @@ void ContactList::jumpTo(const std::string &typed) noexcept
     for (const Item &item : m_items)
         if (!item.id.empty() && Fold(item.name.bold).starts_with(key))
             return select({ item.id });
-}
-
-size_t ContactList::underPointer() const noexcept
-{
-    const auto index { indexAt(AKApp::Get()->pointer().pos()) };
-    return index && *index < m_items.size() && !m_items[*index].id.empty() ? *index : None;
-}
-
-void ContactList::pointerButtonEvent(const CZPointerButtonEvent &e)
-{
-    AKListView::pointerButtonEvent(e);
-
-    if (e.button == BTN_RIGHT && e.pressed)
-    {
-        const size_t index { underPointer() };
-
-        if (index != None && !m_selected.contains(m_items[index].id))
-            select({ m_items[index].id }, false);
-
-        if (onContextMenu)
-            onContextMenu(index == None ? std::string() : m_items[index].id, e);
-        return;
-    }
-
-    if (e.button != BTN_LEFT)
-        return;
-
-    if (!e.pressed)
-    {
-        const std::string pressed { std::exchange(m_pressed, {}) };
-        m_canDrag = false;
-
-        if (std::exchange(m_dragging, false))
-        {
-            if (scene() && scene()->pointerGrab() == this)
-                scene()->setPointerGrab(nullptr);
-
-            if (onDragEnd)
-                onDragEnd(true);
-        }
-        else if (!pressed.empty())
-            select({ pressed }, false);
-
-        return;
-    }
-
-    const size_t index { underPointer() };
-
-    if (index == None)
-    {
-        m_lastClick.clear();
-        return;
-    }
-
-    auto keymap { CZCore::Get()->keymap() };
-    const auto held { [&keymap](const char *mod){
-        return keymap && xkb_state_mod_name_is_active(keymap->state(), mod, XKB_STATE_MODS_DEPRESSED) > 0; } };
-    const std::string id { m_items[index].id };
-    const auto before { m_selected };
-    m_pressed.clear();
-
-    if (held(XKB_MOD_NAME_CTRL))
-    {
-        if (!m_selected.erase(id))
-            m_selected.insert(id);
-
-        m_anchor = m_cursor = id;
-        return changed(before);
-    }
-
-    if (held(XKB_MOD_NAME_SHIFT) && indexOf(m_anchor) != None)
-    {
-        const auto [first, last] { std::minmax({ indexOf(m_anchor), index }) };
-        m_selected.clear();
-
-        for (size_t i = first; i <= last; i++)
-            if (!m_items[i].id.empty())
-                m_selected.insert(m_items[i].id);
-
-        m_cursor = id;
-        return changed(before);
-    }
-
-    m_canDrag = true;
-    m_pressPos = AKApp::Get()->pointer().pos();
-
-    const UInt64 now { CZTime::Ms() };
-    const bool twice { m_lastClick == id && now - m_lastClickMs < CZMouseSettings::DoubleClickMs() };
-    m_lastClick = twice ? std::string() : id;
-    m_lastClickMs = now;
-
-    if (m_selected.contains(id) && m_selected.size() > 1)
-        m_pressed = id;
-    else
-        select({ id }, false);
-
-    if (twice && onOpen)
-    {
-        m_canDrag = false;
-        onOpen(id);
-    }
-}
-
-void ContactList::pointerMoveEvent(const CZPointerMoveEvent &e)
-{
-    AKListView::pointerMoveEvent(e);
-
-    if (!m_canDrag)
-        return;
-
-    const SkPoint pos { AKApp::Get()->pointer().pos() };
-
-    if (!m_dragging && SkPoint::Distance(pos, m_pressPos) < 6.f)
-        return;
-
-    // Moves keep coming outside of the list
-    if (!std::exchange(m_dragging, true) && scene())
-        scene()->setPointerGrab(this);
-
-    if (onDrag)
-        onDrag(pos);
-}
-
-void ContactList::cancelDrag() noexcept
-{
-    m_canDrag = false;
-    m_pressed.clear();
-
-    if (!std::exchange(m_dragging, false))
-        return;
-
-    if (scene() && scene()->pointerGrab() == this)
-        scene()->setPointerGrab(nullptr);
-
-    if (onDragEnd)
-        onDragEnd(false);
-}
-
-void ContactList::colorSchemeEvent(const CZColorSchemeEvent &e)
-{
-    AKListView::colorSchemeEvent(e);
-    reloadItems();
-}
-
-void ContactList::windowStateEvent(const CZWindowStateEvent &e)
-{
-    AKListView::windowStateEvent(e);
-    reloadItems();
 }
 
 }

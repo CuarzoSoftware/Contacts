@@ -311,8 +311,7 @@ CardView::CardView(AKNode *parent) noexcept : AKContainer(YGFlexDirectionColumn,
     {
         // Plain ones, with an edge
         button->setParent(&m_bar);
-        button->setBackgroundColor(AKTheme::ControlColor);
-        button->setContentColor(AKTheme::ControlText);
+        button->setStyle(AKButton::Style::Plain);
         button->setStrokeWidth(1);
         button->setStrokeColor(AKTheme::Separator);
         button->layout().setHeight(22.f);
@@ -932,9 +931,7 @@ void CardView::buildEdit() noexcept
     m_avatar = &avatar;
 
     auto &change { make<AKButton>("edit", &photo) };
-    change.setBackgroundColor(CZAdaptiveColor(SK_ColorTRANSPARENT));
-    change.setAutoContentColor(false);
-    change.setContentColor(AKTheme::ControlAccent);
+    change.setStyle(AKButton::Style::Link);
     change.textNode().setFontSize(11.f);
     change.layout().setHeight(18.f);
     change.onClick.subscribe(this, [this](const CZPointerButtonEvent &e){

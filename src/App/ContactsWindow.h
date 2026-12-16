@@ -120,7 +120,7 @@ private:
     CZ::MSidebar sidebar { this };
     CZ::AKSidebarList m_lists { &sidebar.content };
     CZ::AKTextInput m_rename { "Name", &sidebar.content }; // Over a list's row, while renaming it
-    std::map<std::string, std::unique_ptr<CZ::AKActivityIndicator>> m_spinners; // By account
+    std::map<std::string, CZ::AKSidebarSection*> m_accounts; // The sections of the sidebar
 
     CZ::AKSolidColor m_main { 0xFFFFFFFF, this };
     CZ::AKEdgeShadow m_sidebarShadow { CZ::CZEdgeLeft, &m_main };
