@@ -3,6 +3,7 @@
 
 #include <Model/Store.h>
 #include <CZ/Core/CZSignal.h>
+#include <CZ/Marco/MAppRequest.h>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -98,11 +99,8 @@ namespace App
     /// The bar's app menu: its name, About and Settings (see MApp::setAbout()).
     void InitMenuBar() noexcept;
 
-    /// Owns `org.cuarzo.Contacts` on the session bus, so launching it again shows this one (see main()).
-    void InitBus() noexcept;
-
-    /// Asks the instance already running to come forward and import @p files. False: none runs.
-    bool ShowInRunning(const std::vector<std::string> &files) noexcept;
+    /// What it's launched for (again, while it's running, see main()): comes forward and imports the files.
+    void Handle(const CZ::MAppRequest &request) noexcept;
 }
 
 }

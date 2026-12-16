@@ -139,7 +139,7 @@ void SmartListDialog::addRow(const Rule &rule, const Row *after) noexcept
     if (after)
         row->box.insertAfter(const_cast<AKContainer*>(&after->box));
 
-    row->add.onClick.subscribe(this, [this, row](const auto &){ later([this, row]{ addRow({}, row); resize(); }); });
+    row->add.onClick.subscribe(this, [this, row](const auto &){ later([this, row]{ addRow({}, row); }); });
     row->remove.onClick.subscribe(this, [this, row](const auto &){
         later([this, row]{
             if (m_rows.size() < 2)
@@ -147,7 +147,6 @@ void SmartListDialog::addRow(const Rule &rule, const Row *after) noexcept
 
             std::erase_if(m_rows, [row](const auto &r){ return r.get() == row; });
             m_rows.front()->remove.setEnabled(m_rows.size() > 1);
-            resize();
         });
     });
     row->value.onSubmit.subscribe(this, [this](const std::string &){ later([this]{ accept(); }); });
@@ -155,12 +154,6 @@ void SmartListDialog::addRow(const Rule &rule, const Row *after) noexcept
 
     for (const auto &r : m_rows)
         r->remove.setEnabled(m_rows.size() > 1);
-}
-
-void SmartListDialog::resize() noexcept
-{
-    if (mapped())
-        layout().setHeight(minContentSize().height());
 }
 
 }

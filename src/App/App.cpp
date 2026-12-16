@@ -4,7 +4,6 @@
 #include <CZ/Services/SVAccounts.h>
 #include <CZ/AK/AKApp.h>
 #include <CZ/Core/CZBusWorker.h>
-#include <CZ/Core/CZBus.h>
 #include <CZ/Core/CZEventSource.h>
 #include <CZ/Core/CZTimer.h>
 #include <CZ/Core/Utils/CZProcess.h>
@@ -25,8 +24,6 @@ using namespace CZ;
 namespace CT::App
 {
 
-static constexpr const char *BusName { "org.cuarzo.Contacts" };
-static constexpr const char *BusPath { "/org/cuarzo/Contacts" };
 static constexpr const char *AppId { "org.cuarzo.Contacts" };   // For the Internet accounts
 static constexpr size_t MaxUndo { 100 };
 
@@ -43,8 +40,6 @@ struct Step
 static Store s_store;
 static std::deque<Step> s_undo, s_redo;
 static std::unique_ptr<ContactsWindow> s_window;
-static std::shared_ptr<CZBus> s_bus;
-static sd_bus_slot *s_object { nullptr };
 static std::shared_ptr<SVAccounts> s_accounts;
 static std::shared_ptr<CZEventSource> s_watch;
 static std::unique_ptr<CZTimer> s_reload, s_syncingCheck;
@@ -469,61 +464,11 @@ void InitMenuBar() noexcept
         });
 }
 
-/* ---------------------------------------- Single instance ---------------------------------------- */
+/* ---------------------------------------- Asked for ---------------------------------------- */
 
-static int ShowMethod(sd_bus_message *m, void *, sd_bus_error *)
+void Handle(const MAppRequest &request) noexcept
 {
-    std::vector<std::filesystem::path> files;
-    const char *file { nullptr };
-
-    if (sd_bus_message_enter_container(m, 'a', "s") >= 0)
-        while (sd_bus_message_read(m, "s", &file) > 0)
-            files.emplace_back(file);
-
-    // From the event loop (not inside the bus callback)
-    CZTimer::OneShot(0, [files](CZTimer*){ Window().present(files); });
-    return sd_bus_reply_method_return(m, "");
-}
-
-static const sd_bus_vtable ContactsVTable[] {
-    SD_BUS_VTABLE_START(0),
-    SD_BUS_METHOD("Show", "as", "", ShowMethod, SD_BUS_VTABLE_UNPRIVILEGED),
-    SD_BUS_VTABLE_END
-};
-
-void InitBus() noexcept
-{
-    s_bus = CZBus::GetOrMakeUser();
-
-    if (!s_bus)
-        return;
-
-    if (sd_bus_add_object_vtable(s_bus->bus(), &s_object, BusPath, BusName, ContactsVTable, nullptr) >= 0)
-        sd_bus_request_name(s_bus->bus(), BusName, 0);
-}
-
-bool ShowInRunning(const std::vector<std::string> &files) noexcept
-{
-    sd_bus *bus { nullptr };
-
-    if (sd_bus_open_user(&bus) < 0)
-        return false;
-
-    sd_bus_message *call { nullptr };
-    sd_bus_error error SD_BUS_ERROR_NULL;
-    bool done { sd_bus_message_new_method_call(bus, &call, BusName, BusPath, BusName, "Show") >= 0 &&
-                sd_bus_message_set_auto_start(call, false) >= 0 &&
-                sd_bus_message_open_container(call, 'a', "s") >= 0 };
-
-    for (const std::string &file : files)
-        done = done && sd_bus_message_append(call, "s", file.c_str()) >= 0;
-
-    done = done && sd_bus_message_close_container(call) >= 0 && sd_bus_call(bus, call, 2000000, &error, nullptr) >= 0;
-
-    sd_bus_error_free(&error);
-    sd_bus_message_unref(call);
-    sd_bus_flush_close_unref(bus);
-    return done;
+    Window().present({ request.files.begin(), request.files.end() }, request.activationToken);
 }
 
 }

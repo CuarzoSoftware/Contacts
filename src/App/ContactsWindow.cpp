@@ -1,6 +1,7 @@
 #include <App/ContactsWindow.h>
 #include <App/App.h>
 #include <App/SmartListDialog.h>
+#include <CZ/Marco/MApp.h>
 #include <CZ/AK/AKApp.h>
 #include <CZ/AK/AKClipboard.h>
 #include <CZ/AK/AKTheme.h>
@@ -9,12 +10,11 @@
 #include <CZ/AK/Nodes/AKFormSection.h>
 #include <CZ/Marco/Nodes/MMenuAction.h>
 #include <CZ/Marco/Nodes/MPopUpButton.h>
-#include <CZ/Core/CZCore.h>
 #include <CZ/Core/CZKeymap.h>
+#include <CZ/Core/CZCore.h>
 #include <CZ/Core/CZTime.h>
 #include <CZ/Core/Events/CZKeyboardKeyEvent.h>
 #include <CZ/Core/Events/CZPointerButtonEvent.h>
-#include <CZ/Core/Utils/CZProcess.h>
 #include <linux/input-event-codes.h>
 #include <xkbcommon/xkbcommon-names.h>
 #include <xkbcommon/xkbcommon.h>
@@ -227,12 +227,12 @@ void ContactsWindow::buildLayout() noexcept
     };
 }
 
-void ContactsWindow::present(const std::vector<std::filesystem::path> &files) noexcept
+void ContactsWindow::present(const std::vector<std::filesystem::path> &files, const std::string &activationToken) noexcept
 {
     if (!mapped())
         setMapped(true);
 
-    activate();
+    activate(activationToken);
 
     if (!files.empty())
         importFiles(files);
@@ -729,9 +729,7 @@ void ContactsWindow::openSeparately(const std::string &id) noexcept
     window = std::make_unique<CardWindow>(id);
     window->card.onShare = [this, id, w { window.get() }](const CZPointerButtonEvent &e){ showShareMenu(*w, id, e); };
     window->onKey = [this, id](const CZKeyboardKeyEvent &e, CardView &card){
-        auto keymap { CZCore::Get()->keymap() };
-        const bool ctrl { keymap && xkb_state_mod_name_is_active(keymap->state(), XKB_MOD_NAME_CTRL, XKB_STATE_MODS_DEPRESSED) > 0 };
-        const bool shift { keymap && xkb_state_mod_name_is_active(keymap->state(), XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_DEPRESSED) > 0 };
+        const bool ctrl { CZKeymap::CtrlHeld() }, shift { CZKeymap::ShiftHeld() };
 
         if (e.code == KEY_TAB)
             return card.focusNext(shift);
@@ -1035,7 +1033,7 @@ void ContactsWindow::openSettings() noexcept
     section.updateSeparators();
 
     d->addButton("Internet Accounts…", MDialog::Role::Normal, []{
-        CZProcess::SpawnDetached({ "cz-settings", "accounts" });
+        MApp::Get()->launch({ "cz-settings", "accounts" });
         return true;
     });
     d->addButton("Done", MDialog::Role::Default);
@@ -1261,8 +1259,7 @@ bool ContactsWindow::shortcut(const CZKeyboardKeyEvent &e) noexcept
 {
     const uint32_t code { e.code == KEY_DELETE ? uint32_t(KEY_BACKSPACE) : e.code };
     const bool typing { dynamic_cast<AKCoreTextEditor*>(scene().keyboardFocus()) != nullptr };
-    auto keymap { CZCore::Get()->keymap() };
-    const bool ctrl { keymap && keymap->ctrl() }, shift { keymap && keymap->shift() }, alt { keymap && keymap->alt() };
+    const bool ctrl { CZKeymap::CtrlHeld() }, shift { CZKeymap::ShiftHeld() }, alt { CZKeymap::AltHeld() };
 
     if (code == KEY_TAB && !ctrl && !alt)
         return m_card.focusNext(shift);
@@ -1286,7 +1283,7 @@ bool ContactsWindow::shortcut(const CZKeyboardKeyEvent &e) noexcept
     // The contact with the name typed
     char text[16] {};
 
-    if (!keymap || xkb_state_key_get_utf8(keymap->state(), e.code + 8, text, sizeof(text)) <= 0 || uint8_t(text[0]) < 32 || text[0] == 127)
+    if (auto keymap { CZCore::Get()->keymap() }; !keymap || xkb_state_key_get_utf8(keymap->state(), e.code + 8, text, sizeof(text)) <= 0 || uint8_t(text[0]) < 32 || text[0] == 127)
         return false;
 
     if (CZTime::Ms() - m_typedMs > 1000)

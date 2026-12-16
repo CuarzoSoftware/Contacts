@@ -6,7 +6,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -15,7 +14,7 @@ using namespace CT;
 
 int main(int argc, char **argv)
 {
-    std::vector<std::string> files;
+    MAppRequest request;
 
     for (int i = 1; i < argc; i++)
     {
@@ -30,13 +29,11 @@ int main(int argc, char **argv)
             return 0;
         }
 
-        // The one running may be in another directory
-        std::error_code ec;
-        files.push_back(std::filesystem::absolute(argv[i], ec).string());
+        request.files.emplace_back(argv[i]);
     }
 
     // Already running: that one comes forward (and imports them)
-    if (App::ShowInRunning(files))
+    if (request.send("org.cuarzo.Contacts"))
         return 0;
 
     auto app { MApp::Make() };
@@ -47,16 +44,15 @@ int main(int argc, char **argv)
     app->setAppId("org.cuarzo.Contacts");
     MTheme::CSDMoveOutset = 100; // The window is also dragged by the top of the card (its photo and name)
     App::Load();
-    App::InitBus();
+    app->setRequestHandler(App::Handle);
     App::InitMenuBar();
 
-    ContactsWindow &window { App::Window() };
-    window.setMapped(true);
+    App::Window().setMapped(true);
     App::AskForAccounts();
     App::CheckProblems();
 
-    if (!files.empty())
-        window.present({ files.begin(), files.end() });
+    if (!request.files.empty())
+        App::Handle(request);
 
     // For scripts and tests: commands run a second apart ("new-card,save")
     std::vector<std::string> commands;

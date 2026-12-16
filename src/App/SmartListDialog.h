@@ -39,7 +39,6 @@ private:
     };
 
     void addRow(const Rule &rule, const Row *after) noexcept;
-    void resize() noexcept;
     void later(std::function<void()> fn) noexcept;
 
     SmartList m_list;

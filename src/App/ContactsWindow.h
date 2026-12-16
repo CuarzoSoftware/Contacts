@@ -42,7 +42,7 @@ public:
     ~ContactsWindow() noexcept;
 
     /// Brought forward (another launch): asks to import @p files if there are.
-    void present(const std::vector<std::filesystem::path> &files) noexcept;
+    void present(const std::vector<std::filesystem::path> &files, const std::string &activationToken = {}) noexcept;
 
     /// Runs a command by its id (menus, shortcuts; tests: CONTACTS_COMMANDS).
     void command(const std::string &id) noexcept;
