@@ -1,6 +1,7 @@
 #include <Model/Contact.h>
 #include <CZ/Core/CZDate.h>
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
