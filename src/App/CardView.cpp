@@ -871,12 +871,12 @@ void CardView::customLabel(EditRow *row) noexcept
     MDialog &d { *m_dialog };
     auto &name { d.own(std::make_unique<AKTextInput>("Label", &d.content)) };
 
-    d.addButton("Cancel", MDialog::Role::Cancel, [this, row, there]{
+    d.addButton("Cancel", MDialog::Role::Cancel, [row, there]{
         if (there())
             row->setLabel(row->chosen); // As it was
         return true;
     });
-    d.addButton("OK", MDialog::Role::Default, [this, row, there, &name]{
+    d.addButton("OK", MDialog::Role::Default, [row, there, &name]{
         if (there())
             row->setLabel(Trim(name.text()).empty() ? row->chosen : Trim(name.text()));
         return true;
